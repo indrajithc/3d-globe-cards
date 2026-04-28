@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Globe Cards</title>
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+html,body{width:100%;height:100%;overflow:hidden;background:#06070d}
+#sph-root{
+  width:100%;height:100vh;
+  display:flex;align-items:center;justify-content:center;
+  position:relative;background:#06070d;cursor:grab;
+}
+#sph-root:active{cursor:grabbing}
+#sph-canvas{display:block}
+#sph-hint{
+  position:absolute;bottom:22px;left:50%;transform:translateX(-50%);
+  font-family:system-ui,sans-serif;font-size:11px;letter-spacing:.18em;
+  text-transform:uppercase;color:rgba(255,255,255,0.25);pointer-events:none;white-space:nowrap;
+}
+</style>
+</head>
+<body>
+<div id="sph-root">
+  <canvas id="sph-canvas"></canvas>
+  <div id="sph-hint">drag to rotate</div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function(){
+  const canvas = document.getElementById('sph-canvas');
+  let W = window.innerWidth, H = window.innerHeight;
+
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setSize(W, H);
+  renderer.setClearColor(0x000000, 0);
+  renderer.sortObjects = true;
+
+  const scene  = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(42, W / H, 0.1, 100);
+  camera.position.set(0, 0, 3.6);
+
+  // ── TWEAK THESE ──────────────────────────────────────────────
+  const CARD_COLOR = 0xe63946;
+  const GAP_LAT    = 3;    // degrees vertical gap between bands
+  const GAP_LON    = 4;    // degrees horizontal gap between cards in a band
+  // ─────────────────────────────────────────────────────────────
+
+  const D  = Math.PI / 180;
+  const R  = 1.0;
+  const SEG_LAT = 32;
+  const SEG_LON = 32;
+
+  function makePatchGeo(latMinDeg, latMaxDeg, lonMinDeg, lonMaxDeg) {
+    const positions = [], normals = [], indices = [];
+    const latMin = latMinDeg * D, latMax = latMaxDeg * D;
+    const lonMin = lonMinDeg * D, lonMax = lonMaxDeg * D;
+    for (let row = 0; row <= SEG_LAT; row++) {
+      const lat = latMin + (latMax - latMin) * (row / SEG_LAT);
+      const y = R * Math.sin(lat), rr = R * Math.cos(lat);
+      for (let col = 0; col <= SEG_LON; col++) {
+        const lon = lonMin + (lonMax - lonMin) * (col / SEG_LON);
+        const x = rr * Math.cos(lon), z = rr * Math.sin(lon);
+        positions.push(x, y, z);
+        normals.push(x, y, z);
+      }
+    }
+    for (let row = 0; row < SEG_LAT; row++) {
+      for (let col = 0; col < SEG_LON; col++) {
+        const a = row * (SEG_LON + 1) + col;
+        const b = a + 1, c = a + (SEG_LON + 1), d = c + 1;
+        indices.push(a, c, b, b, c, d);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(positions), 3));
+    geo.setAttribute('normal',   new THREE.BufferAttribute(new Float32Array(normals),   3));
+    geo.setIndex(indices);
+    return geo;
+  }
+
+  // Bands defined by EXPLICIT lat edges — zero overlap possible.
+  // Total lat used: 6 bands × height + 5 gaps between them + margins to poles
+  // Heights chosen so bands fit inside ±85° with GAP_LAT between each.
+  //
+  // From top to bottom (north to south):
+  //   band0: +85 to +63   height=22  (north cap)
+  //   gap:   +63 to +58   (5°)
+  //   band1: +58 to +27   height=31
+  //   gap:   +27 to +22   (5°)
+  //   band2: +22 to  -9   height=31
+  //   gap:    -9 to -14   (5°)
+  //   band3: -14 to -45   height=31
+  //   gap:   -45 to -50   (5°)
+  //   band4: -50 to -81   height=31
+  //   gap:   -81 to -85   (4° margin)
+
+  // [latMin, latMax, nCards, lonOffsetDeg]
+  // More columns = narrower cells. Taller bands = taller cells. Together → portrait ratio.
+  const bandSpecs = [
+    [ 60,  85,  5,   0 ],   // north cap  — 5 cards
+    [ 22,  57,  9,  20 ],   // upper band — 9 cards
+    [-13,  19, 10,   0 ],   // upper-equator — 10 cards
+    [-48, -16,  9,  20 ],   // lower-equator — 9 cards
+    [-85, -51,  5,   0 ],   // south cap  — 5 cards
+  ];
+
+  // Build cardDefs as [latMin, latMax, lonMin, lonMax]
+  // Within each band, cards divide 360° evenly with GAP_LON gaps — no overlap.
+  const cardDefs = [];
+
+  for (const [latMin, latMax, nCards, lonOffset] of bandSpecs) {
+    const cardLonW = (360 - nCards * GAP_LON) / nCards;
+    const step     = cardLonW + GAP_LON;
+    for (let i = 0; i < nCards; i++) {
+      const lonMin = -180 + lonOffset + i * step;
+      const lonMax = lonMin + cardLonW;
+      cardDefs.push([latMin, latMax, lonMin, lonMax]);
+    }
+  }
+
+  // Simple diffuse material — fully opaque, proper depth write
+  const matFront = new THREE.MeshLambertMaterial({
+    color: CARD_COLOR,
+    side:  THREE.FrontSide,
+    transparent: false,
+    depthWrite:  true,
+    depthTest:   true,
+  });
+
+  // Back-face material — dimmed, slightly transparent for depth cue
+  const matBack = new THREE.MeshLambertMaterial({
+    color:       CARD_COLOR,
+    side:        THREE.BackSide,
+    transparent: true,
+    opacity:     0.25,
+    depthWrite:  true,
+    depthTest:   true,
+  });
+
+  // Light so Lambert shading works
+  scene.add(new THREE.AmbientLight(0xffffff, 0.55));
+  const dLight = new THREE.DirectionalLight(0xffffff, 0.7);
+  dLight.position.set(3, 4, 5);
+  scene.add(dLight);
+
+  // Group holds all card meshes — rotate the whole group
+  const globeGroup = new THREE.Group();
+  scene.add(globeGroup);
+
+  // Seeded random for consistent look across renders
+  let seed = 42;
+  function rand() {
+    seed = (seed * 1664525 + 1013904223) & 0xffffffff;
+    return (seed >>> 0) / 0xffffffff;
+  }
+  function randRange(a, b) { return a + rand() * (b - a); }
+
+  for (const [latMin, latMax, lonMin, lonMax] of cardDefs) {
+    const cellLatH = latMax - latMin;
+    const cellLonW = lonMax - lonMin;
+
+    // Inner card is 82–94% of the cell in each dimension
+    const cardH = cellLatH * randRange(0.82, 0.94);
+    const cardW = cellLonW * randRange(0.82, 0.94);
+
+    // Random position within the cell (keeping card fully inside)
+    const latSlack = cellLatH - cardH;
+    const lonSlack = cellLonW - cardW;
+    const cLatMin  = latMin + latSlack * randRange(0.1, 0.9);
+    const cLonMin  = lonMin + lonSlack * randRange(0.1, 0.9);
+    const cLatMax  = cLatMin + cardH;
+    const cLonMax  = cLonMin + cardW;
+
+    const geo = makePatchGeo(cLatMin, cLatMax, cLonMin, cLonMax);
+
+    const meshBack = new THREE.Mesh(geo, matBack);
+    meshBack.renderOrder = 0;
+    globeGroup.add(meshBack);
+
+    const meshFront = new THREE.Mesh(geo, matFront);
+    meshFront.renderOrder = 1;
+    globeGroup.add(meshFront);
+  }
+
+  // ── Drag ────────────────────────────────────────────────────
+  let isDragging = false, prevX = 0, prevY = 0, velX = 0, velY = 0;
+  let rotX = 0.18, rotY = 0, autoSpin = true;
+
+  function pDown(x, y){ isDragging=true; prevX=x; prevY=y; velX=0; velY=0; }
+  function pMove(x, y){
+    if(!isDragging) return;
+    velY=(x-prevX)*0.005; velX=(y-prevY)*0.005;
+    rotX+=velX; rotY+=velY;
+    rotX=Math.max(-Math.PI/2,Math.min(Math.PI/2,rotX));
+    prevX=x; prevY=y;
+  }
+  function pUp(){ isDragging=false; }
+
+  canvas.addEventListener('mousedown',  e=>{ autoSpin=false; pDown(e.clientX,e.clientY); });
+  window.addEventListener('mousemove',  e=>pMove(e.clientX,e.clientY));
+  window.addEventListener('mouseup',    pUp);
+  canvas.addEventListener('mouseleave', ()=>{ if(!isDragging) setTimeout(()=>autoSpin=true,1500); });
+  canvas.addEventListener('mouseenter', ()=>autoSpin=false);
+  canvas.addEventListener('touchstart', e=>{ e.preventDefault(); autoSpin=false; pDown(e.touches[0].clientX,e.touches[0].clientY); },{passive:false});
+  window.addEventListener('touchmove',  e=>pMove(e.touches[0].clientX,e.touches[0].clientY));
+  window.addEventListener('touchend',   pUp);
+
+  window.addEventListener('resize', ()=>{
+    W=window.innerWidth; H=window.innerHeight;
+    renderer.setSize(W,H); camera.aspect=W/H; camera.updateProjectionMatrix();
+  });
+
+  // ── Render loop ─────────────────────────────────────────────
+  const qX=new THREE.Quaternion(), qY=new THREE.Quaternion(), q=new THREE.Quaternion();
+  const AX=new THREE.Vector3(1,0,0), AY=new THREE.Vector3(0,1,0);
+
+  function animate(){
+    requestAnimationFrame(animate);
+    if(!isDragging){
+      velX*=0.92; velY*=0.92;
+      rotX+=velX; rotY+=velY;
+      rotX=Math.max(-Math.PI/2,Math.min(Math.PI/2,rotX));
+      if(autoSpin) rotY+=0.0028;
+    }
+    qX.setFromAxisAngle(AX,rotX);
+    qY.setFromAxisAngle(AY,rotY);
+    q.multiplyQuaternions(qY,qX);
+    globeGroup.quaternion.copy(q);
+    renderer.render(scene,camera);
+  }
+  animate();
+})();
+</script>
+</body>
+</html>

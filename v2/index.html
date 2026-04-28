@@ -1,0 +1,448 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Globe Cards</title>
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+html,body{width:100%;height:100%;overflow:hidden;background:#06070d;}
+canvas{display:block;position:absolute;inset:0;width:100%!important;height:100%!important;cursor:grab;}
+canvas:active{cursor:grabbing;}
+#hint{
+  position:absolute;bottom:24px;left:50%;transform:translateX(-50%);
+  font-family:system-ui,sans-serif;font-size:11px;letter-spacing:.16em;text-transform:uppercase;
+  color:rgba(255,255,255,.2);pointer-events:none;white-space:nowrap;transition:opacity .5s;
+}
+#back{
+  position:absolute;top:20px;left:24px;
+  font-family:system-ui,sans-serif;
+  background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.16);
+  color:rgba(255,255,255,.65);font-size:11px;letter-spacing:.1em;text-transform:uppercase;
+  padding:8px 18px;border-radius:20px;cursor:pointer;
+  opacity:0;pointer-events:none;transition:opacity .3s,background .2s;z-index:10;
+}
+#back.on{opacity:1;pointer-events:all;}
+#back:hover{background:rgba(255,255,255,.12);}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hint">hover · click to expand</div>
+<button id="back">&#8592; globe</button>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
+<script>
+(function(){
+
+// ── ITEMS ─────────────────────────────────────────────────────
+const ITEMS=[
+  {type:'img',tag:'Nature',  title:'Mountain Sunrise',   desc:'Golden light spills across the peaks at dawn.',         url:'https://images.unsplash.com/photo-1506905925346-21bda4d32df4?w=600&q=80'},
+  {type:'txt',tag:'City',    title:'Urban Skyline',      desc:'Glass towers reach into the clouds above the river.'},
+  {type:'img',tag:'Ocean',   title:'Deep Blue Horizon',  desc:'Where the sea meets the edge of the world.',            url:'https://images.unsplash.com/photo-1518020382113-a7e8fc38eac9?w=600&q=80'},
+  {type:'txt',tag:'Forest',  title:'Ancient Canopy',     desc:'Old trees shelter a world alive with sound and shadow.'},
+  {type:'img',tag:'Aerial',  title:'Rolling Hills',      desc:'Patchwork fields stretch to the horizon.',              url:'https://images.unsplash.com/photo-1501854140801-50d01698950b?w=600&q=80'},
+  {type:'txt',tag:'Night',   title:'Starlit Peaks',      desc:'The Milky Way crowns a frozen ridge in silence.'},
+  {type:'img',tag:'Beach',   title:'Shoreline at Dusk',  desc:'Waves wash patterns in the cooling sand.',              url:'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?w=600&q=80'},
+  {type:'txt',tag:'Desert',  title:'Dune Shadows',       desc:'Wind sculpts the desert into vast amber curves.'},
+  {type:'img',tag:'Night',   title:'Above the Clouds',   desc:'Stars burn cold above a sea of white cloud.',           url:'https://images.unsplash.com/photo-1519681393784-d120267933ba?w=600&q=80'},
+  {type:'txt',tag:'Winter',  title:'Frozen Valley',      desc:'Ice and snow transform everything into stillness.'},
+  {type:'img',tag:'Sky',     title:'Cloud Atlas',        desc:'Formations drift across an endless blue.',              url:'https://images.unsplash.com/photo-1494500764479-0c8f2919a3d8?w=600&q=80'},
+  {type:'txt',tag:'Culture', title:'Ancient Paths',      desc:'Stone steps carry centuries of memory underfoot.'},
+  {type:'img',tag:'City',    title:'Paris at Night',     desc:'La Ville Lumiere reflects in the Seine.',               url:'https://images.unsplash.com/photo-1502602898657-3e91760cbb34?w=600&q=80'},
+  {type:'txt',tag:'People',  title:'Faces of the World', desc:'Every face carries a story worth telling.'},
+  {type:'img',tag:'Nature',  title:'Cascade Falls',      desc:'Water tumbles through mossy green stone.',              url:'https://images.unsplash.com/photo-1469474968028-56623f02e42e?w=600&q=80'},
+  {type:'txt',tag:'Sunset',  title:'Golden Hour',        desc:'Amber light paints the world at the close of day.'},
+  {type:'img',tag:'Forest',  title:'Morning Mist',       desc:'Fog threads through the pines at first light.',         url:'https://images.unsplash.com/photo-1448375240586-882707db888b?w=600&q=80'},
+  {type:'txt',tag:'Abstract',title:'Light and Form',     desc:'Where geometry meets light something new emerges.'},
+  {type:'img',tag:'City',    title:'Brooklyn Bridge',    desc:'Steel cables sing in the wind above the East River.',   url:'https://images.unsplash.com/photo-1496442226666-8d4d0e62e6e9?w=600&q=80'},
+  {type:'txt',tag:'Valley',  title:'Green Expanse',      desc:'Lush hidden valleys lie folded between rolling ridges.'},
+];
+
+// ── RENDERER ──────────────────────────────────────────────────
+const canvas=document.getElementById('c');
+let W=window.innerWidth, H=window.innerHeight;
+const renderer=new THREE.WebGLRenderer({canvas,antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setSize(W,H);
+renderer.setClearColor(0x06070d,1);
+
+const scene=new THREE.Scene();
+const camera=new THREE.PerspectiveCamera(42,W/H,.1,200);
+camera.position.set(0,0,3.6);
+scene.add(new THREE.AmbientLight(0xffffff,.8));
+const dl=new THREE.DirectionalLight(0xffffff,.5);
+dl.position.set(3,4,5); scene.add(dl);
+
+// ── RANDOM ────────────────────────────────────────────────────
+let seed=42;
+function rand(){seed=(seed*1664525+1013904223)&0xffffffff;return(seed>>>0)/0xffffffff;}
+function rv(a,b){return a+rand()*(b-a);}
+function shuffle(arr){
+  const a=[...arr];
+  for(let i=a.length-1;i>0;i--){const j=0|rand()*(i+1);[a[i],a[j]]=[a[j],a[i]];}
+  return a;
+}
+
+// ── TEXTURES ──────────────────────────────────────────────────
+const TW=512,TH=768;
+
+function wrap(ctx,txt,x,y,mw,lh){
+  const words=txt.split(' ');let line='';
+  for(const w of words){
+    const t=line+w+' ';
+    if(ctx.measureText(t).width>mw&&line){ctx.fillText(line,x,y);line=w+' ';y+=lh;}
+    else line=t;
+  }
+  ctx.fillText(line,x,y);
+}
+
+function textTex(item){
+  const c=document.createElement('canvas');c.width=TW;c.height=TH;
+  const ctx=c.getContext('2d');
+  ctx.fillStyle='#0d0f18';ctx.fillRect(0,0,TW,TH);
+  ctx.strokeStyle='rgba(255,255,255,.06)';ctx.lineWidth=2;ctx.strokeRect(2,2,TW-4,TH-4);
+  // accent bar
+  ctx.fillStyle='#e63946';ctx.fillRect(48,370,36,5);
+  // tag
+  ctx.font='500 24px system-ui,sans-serif';ctx.fillStyle='rgba(255,255,255,.28)';
+  ctx.fillText(item.tag.toUpperCase(),48,355);
+  // title — mirrored fix: draw normally, UV will correct it
+  ctx.font='700 52px system-ui,sans-serif';ctx.fillStyle='rgba(255,255,255,.9)';
+  wrap(ctx,item.title,48,430,TW-96,62);
+  // desc
+  ctx.font='400 28px system-ui,sans-serif';ctx.fillStyle='rgba(255,255,255,.32)';
+  wrap(ctx,item.desc,48,560,TW-96,38);
+  const tex=new THREE.CanvasTexture(c);
+  // flip horizontally to correct sphere mirror
+  tex.repeat.set(-1,1); tex.offset.set(1,0);
+  return tex;
+}
+
+function imgTex(item){
+  const c=document.createElement('canvas');c.width=TW;c.height=TH;
+  const ctx=c.getContext('2d');
+  ctx.fillStyle='#141820';ctx.fillRect(0,0,TW,TH);
+  const tex=new THREE.CanvasTexture(c);
+  // flip to fix sphere mirror
+  tex.repeat.set(-1,1); tex.offset.set(1,0);
+
+  const img=new Image();
+  img.crossOrigin='anonymous';
+  img.onload=()=>{
+    // cover-crop into canvas
+    const ir=img.width/img.height,tr=TW/TH;
+    let sx=0,sy=0,sw=img.width,sh=img.height;
+    if(ir>tr){sw=sh*tr;sx=(img.width-sw)/2;}
+    else{sh=sw/tr;sy=(img.height-sh)/2;}
+    ctx.drawImage(img,sx,sy,sw,sh,0,0,TW,TH);
+    // bottom gradient for tag
+    const g=ctx.createLinearGradient(0,TH*.5,0,TH);
+    g.addColorStop(0,'rgba(0,0,0,0)');g.addColorStop(1,'rgba(0,0,0,.7)');
+    ctx.fillStyle=g;ctx.fillRect(0,0,TW,TH);
+    // tag
+    ctx.font='600 22px system-ui,sans-serif';
+    const tw=ctx.measureText(item.tag.toUpperCase()).width;
+    ctx.fillStyle='rgba(0,0,0,.5)';
+    ctx.beginPath();
+    if(ctx.roundRect) ctx.roundRect(28,TH-72,tw+36,42,21);
+    else ctx.rect(28,TH-72,tw+36,42);
+    ctx.fill();
+    ctx.fillStyle='rgba(255,255,255,.85)';
+    ctx.fillText(item.tag.toUpperCase(),46,TH-43);
+    tex.needsUpdate=true;
+  };
+  img.onerror=()=>{
+    // fallback gradient on error
+    ctx.fillStyle='#1a2030';ctx.fillRect(0,0,TW,TH);
+    ctx.font='700 40px system-ui,sans-serif';ctx.fillStyle='rgba(255,255,255,.4)';
+    ctx.fillText(item.tag,48,TH/2);
+    tex.needsUpdate=true;
+  };
+  img.src=item.url;
+  return tex;
+}
+
+// ── LAYOUT ────────────────────────────────────────────────────
+const D=Math.PI/180,SEG=24;
+const bands=[[60,85,5,0],[22,57,9,20],[-13,19,10,0],[-48,-16,9,20],[-85,-51,5,0]];
+const GAP_LON=4;
+const cells=[];
+for(const [la0,la1,n,off] of bands){
+  const cW=(360-n*GAP_LON)/n;
+  for(let i=0;i<n;i++){const lo0=-180+off+i*(cW+GAP_LON);cells.push([la0,la1,lo0,lo0+cW]);}
+}
+const FSX=0.026,FSY=0.032;
+
+// ── GEOMETRIES ────────────────────────────────────────────────
+function spherePatch(la0,la1,lo0,lo1){
+  const pos=[],nrm=[],uvs=[],idx=[];
+  const La0=la0*D,La1=la1*D,Lo0=lo0*D,Lo1=lo1*D;
+  for(let r=0;r<=SEG;r++){
+    const lat=La0+(La1-La0)*(r/SEG),y=Math.sin(lat),cr=Math.cos(lat);
+    for(let c=0;c<=SEG;c++){
+      const lon=Lo0+(Lo1-Lo0)*(c/SEG),x=cr*Math.cos(lon),z=cr*Math.sin(lon);
+      pos.push(x,y,z); nrm.push(x,y,z);
+      // UV: u goes 0→1 left-to-right, v goes 0→1 bottom-to-top
+      // tex.repeat=(-1,1) will flip u, giving correct orientation on sphere
+      uvs.push(c/SEG, 1-r/SEG);
+    }
+  }
+  for(let r=0;r<SEG;r++) for(let c=0;c<SEG;c++){
+    const a=r*(SEG+1)+c,b=a+1,cc=a+SEG+1,dd=cc+1;
+    idx.push(a,cc,b,b,cc,dd);
+  }
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.BufferAttribute(new Float32Array(pos),3));
+  g.setAttribute('normal',  new THREE.BufferAttribute(new Float32Array(nrm),3));
+  g.setAttribute('uv',      new THREE.BufferAttribute(new Float32Array(uvs),2));
+  g.setIndex(idx); return g;
+}
+
+function flatRect(cx,cy,fw,fh){
+  const pos=[],nrm=[],uvs=[],idx=[];
+  for(let r=0;r<=SEG;r++) for(let c=0;c<=SEG;c++){
+    pos.push(cx+(c/SEG-.5)*fw, cy+(.5-r/SEG)*fh, 0);
+    nrm.push(0,0,1);
+    uvs.push(c/SEG, 1-r/SEG); // flat doesn't need flipping
+  }
+  for(let r=0;r<SEG;r++) for(let c=0;c<SEG;c++){
+    const a=r*(SEG+1)+c,b=a+1,cc=a+SEG+1,dd=cc+1;
+    idx.push(a,cc,b,b,cc,dd);
+  }
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.BufferAttribute(new Float32Array(pos),3));
+  g.setAttribute('normal',  new THREE.BufferAttribute(new Float32Array(nrm),3));
+  g.setAttribute('uv',      new THREE.BufferAttribute(new Float32Array(uvs),2));
+  g.setIndex(idx); return g;
+}
+
+// ── BUILD ─────────────────────────────────────────────────────
+const globeGrp=new THREE.Group(); scene.add(globeGrp);
+const flatGrp =new THREE.Group(); scene.add(flatGrp); flatGrp.visible=false;
+const cards=[];
+const itemList=shuffle([...ITEMS]);
+
+cells.forEach((cell,i)=>{
+  const [la0,la1,lo0,lo1]=cell;
+  const ch=la1-la0,cw=lo1-lo0;
+  const h=ch*rv(.82,.94),w=cw*rv(.82,.94);
+  const la0c=la0+(ch-h)*rv(.05,.95),lo0c=lo0+(cw-w)*rv(.05,.95);
+  const la1c=la0c+h,lo1c=lo0c+w;
+  const latC=(la0c+la1c)/2,lonC=(lo0c+lo1c)/2;
+  const item=itemList[i%itemList.length];
+
+  // One texture, shared between sphere and flat mesh
+  // For flat mesh we need un-flipped version, so make two
+  const sTex = item.type==='img' ? imgTex(item) : textTex(item);
+
+  // Flat mesh gets its own texture (no flip)
+  const fTexCanvas=document.createElement('canvas');fTexCanvas.width=TW;fTexCanvas.height=TH;
+  const fCtx=fTexCanvas.getContext('2d');
+  const fTex=new THREE.CanvasTexture(fTexCanvas);
+  // Copy content after sphere tex is done — simplest: redraw
+  function buildFlatTex(){
+    if(item.type==='txt'){
+      fCtx.fillStyle='#0d0f18';fCtx.fillRect(0,0,TW,TH);
+      fCtx.strokeStyle='rgba(255,255,255,.06)';fCtx.lineWidth=2;fCtx.strokeRect(2,2,TW-4,TH-4);
+      fCtx.fillStyle='#e63946';fCtx.fillRect(48,370,36,5);
+      fCtx.font='500 24px system-ui,sans-serif';fCtx.fillStyle='rgba(255,255,255,.28)';
+      fCtx.fillText(item.tag.toUpperCase(),48,355);
+      fCtx.font='700 52px system-ui,sans-serif';fCtx.fillStyle='rgba(255,255,255,.9)';
+      wrap(fCtx,item.title,48,430,TW-96,62);
+      fCtx.font='400 28px system-ui,sans-serif';fCtx.fillStyle='rgba(255,255,255,.32)';
+      wrap(fCtx,item.desc,48,560,TW-96,38);
+      fTex.needsUpdate=true;
+    } else {
+      const img2=new Image();img2.crossOrigin='anonymous';
+      img2.onload=()=>{
+        const ir=img2.width/img2.height,tr=TW/TH;
+        let sx=0,sy=0,sw=img2.width,sh=img2.height;
+        if(ir>tr){sw=sh*tr;sx=(img2.width-sw)/2;}else{sh=sw/tr;sy=(img2.height-sh)/2;}
+        fCtx.drawImage(img2,sx,sy,sw,sh,0,0,TW,TH);
+        const g=fCtx.createLinearGradient(0,TH*.5,0,TH);
+        g.addColorStop(0,'rgba(0,0,0,0)');g.addColorStop(1,'rgba(0,0,0,.7)');
+        fCtx.fillStyle=g;fCtx.fillRect(0,0,TW,TH);
+        fCtx.font='600 22px system-ui,sans-serif';
+        const tw=fCtx.measureText(item.tag.toUpperCase()).width;
+        fCtx.fillStyle='rgba(0,0,0,.5)';
+        if(fCtx.roundRect)fCtx.roundRect(28,TH-72,tw+36,42,21);
+        else fCtx.rect(28,TH-72,tw+36,42);
+        fCtx.fill();
+        fCtx.fillStyle='rgba(255,255,255,.85)';
+        fCtx.fillText(item.tag.toUpperCase(),46,TH-43);
+        fTex.needsUpdate=true;
+      };
+      img2.src=item.url;
+    }
+  }
+  buildFlatTex();
+
+  // Sphere mesh
+  const sGeo=spherePatch(la0c,la1c,lo0c,lo1c);
+  const sMat=new THREE.MeshLambertMaterial({map:sTex,side:THREE.FrontSide,depthWrite:true});
+  const sMesh=new THREE.Mesh(sGeo,sMat);
+  sMesh.renderOrder=1; sMesh.scale.set(0,0,0);
+  globeGrp.add(sMesh);
+
+  const sMatB=new THREE.MeshLambertMaterial({color:0x111218,side:THREE.BackSide,transparent:true,opacity:.2,depthWrite:true});
+  const sMeshB=new THREE.Mesh(sGeo,sMatB);
+  sMeshB.renderOrder=0; sMeshB.scale.set(0,0,0);
+  globeGrp.add(sMeshB);
+
+  const latR=latC*D,lonR=lonC*D;
+  const sphC=new THREE.Vector3(Math.cos(latR)*Math.cos(lonR),Math.sin(latR),Math.cos(latR)*Math.sin(lonR));
+
+  // Flat mesh — no flip needed on flat surface
+  const fw=w*FSX,fh=h*FSY;
+  const cx=lonC*FSX,cy=latC*FSY;
+  const fGeo=flatRect(cx,cy,fw,fh);
+  const fMat=new THREE.MeshBasicMaterial({map:fTex,side:THREE.FrontSide,depthWrite:true});
+  const fMesh=new THREE.Mesh(fGeo,fMat);
+  fMesh.scale.set(0,0,0); fMesh.renderOrder=1;
+  flatGrp.add(fMesh);
+
+  cards.push({sMesh,sMeshB,fMesh,sphC,item,fw,fh});
+});
+
+// ── INTRO ─────────────────────────────────────────────────────
+setTimeout(()=>{
+  shuffle([...Array(cards.length).keys()]).forEach((ci,rank)=>{
+    const {sMesh,sMeshB}=cards[ci];
+    gsap.to(sMesh.scale, {x:1,y:1,z:1,duration:.65,delay:rank*.05,ease:'back.out(1.6)'});
+    gsap.to(sMeshB.scale,{x:1,y:1,z:1,duration:.65,delay:rank*.05,ease:'back.out(1.6)'});
+  });
+},200);
+
+// ── HOVER ─────────────────────────────────────────────────────
+const ray=new THREE.Raycaster();
+const mouse=new THREE.Vector2(-9,-9);
+let hovered=null,isGlobe=true,busy=false;
+
+canvas.addEventListener('mousemove',e=>{
+  if(!isGlobe||busy)return;
+  mouse.x=(e.clientX/W)*2-1;mouse.y=-(e.clientY/H)*2+1;
+});
+canvas.addEventListener('mouseleave',()=>mouse.set(-9,-9));
+
+function checkHover(){
+  if(!isGlobe||busy)return;
+  ray.setFromCamera(mouse,camera);
+  const hit=ray.intersectObjects(cards.map(c=>c.sMesh))[0];
+  const nxt=hit?cards.find(c=>c.sMesh===hit.object):null;
+  if(nxt===hovered)return;
+  if(hovered){
+    hovered.sMesh.material.emissive.set(0,0,0);
+    gsap.to(hovered.sMesh.position,{x:0,y:0,z:0,duration:.2});
+  }
+  hovered=nxt;
+  if(hovered){
+    hovered.sMesh.material.emissive.set(.2,.04,.04);
+    const s=hovered.sphC;
+    gsap.to(hovered.sMesh.position,{x:s.x*.1,y:s.y*.1,z:s.z*.1,duration:.2,ease:'power2.out'});
+    canvas.style.cursor='pointer';
+  } else canvas.style.cursor='grab';
+}
+
+// ── DRAG ──────────────────────────────────────────────────────
+let drag=false,px=0,py=0,vx=0,vy=0,rotX=.18,rotY=0,autoSpin=true,moved=false;
+const qX=new THREE.Quaternion(),qY=new THREE.Quaternion(),q=new THREE.Quaternion();
+const AX=new THREE.Vector3(1,0,0),AY=new THREE.Vector3(0,1,0);
+let panX=0,panY=0,pvx=0,pvy=0;
+
+canvas.addEventListener('mousedown',e=>{
+  if(busy)return;drag=true;moved=false;px=e.clientX;py=e.clientY;
+  if(isGlobe){autoSpin=false;vx=vy=0;}else{pvx=pvy=0;}
+});
+window.addEventListener('mousemove',e=>{
+  if(!drag)return;
+  const dx=e.clientX-px,dy=e.clientY-py;
+  if(Math.abs(dx)+Math.abs(dy)>3)moved=true;
+  if(isGlobe){vy=dx*.005;vx=dy*.005;rotX=Math.max(-Math.PI/2,Math.min(Math.PI/2,rotX+vx));rotY+=vy;}
+  else{pvx=dx*.0025;pvy=dy*.0025;panX+=pvx;panY+=pvy;flatGrp.position.x=panX;flatGrp.position.y=panY;}
+  px=e.clientX;py=e.clientY;
+});
+window.addEventListener('mouseup',()=>{drag=false;if(!isGlobe)momFlat();});
+function momFlat(){
+  if(Math.abs(pvx)<.0003&&Math.abs(pvy)<.0003)return;
+  pvx*=.91;pvy*=.91;panX+=pvx;panY+=pvy;
+  flatGrp.position.x=panX;flatGrp.position.y=panY;
+  requestAnimationFrame(momFlat);
+}
+canvas.addEventListener('click',e=>{if(!isGlobe||moved||busy)return;if(hovered)toFlat();});
+canvas.addEventListener('mouseleave',()=>{if(!drag&&isGlobe)setTimeout(()=>autoSpin=true,1500);});
+canvas.addEventListener('mouseenter',()=>{if(isGlobe)autoSpin=false;});
+canvas.addEventListener('wheel',e=>{
+  if(isGlobe||busy)return;e.preventDefault();
+  panX-=e.deltaX*.0025;panY+=e.deltaY*.0025;
+  flatGrp.position.x=panX;flatGrp.position.y=panY;
+},{passive:false});
+canvas.addEventListener('touchstart',e=>{
+  e.preventDefault();drag=true;moved=false;px=e.touches[0].clientX;py=e.touches[0].clientY;
+  if(isGlobe){autoSpin=false;vx=vy=0;}else{pvx=pvy=0;}
+},{passive:false});
+window.addEventListener('touchmove',e=>{
+  if(!drag)return;
+  const dx=e.touches[0].clientX-px,dy=e.touches[0].clientY-py;
+  if(Math.abs(dx)+Math.abs(dy)>3)moved=true;
+  if(isGlobe){vy=dx*.005;vx=dy*.005;rotX=Math.max(-Math.PI/2,Math.min(Math.PI/2,rotX+vx));rotY+=vy;}
+  else{panX+=dx*.0025;panY+=dy*.0025;flatGrp.position.x=panX;flatGrp.position.y=panY;}
+  px=e.touches[0].clientX;py=e.touches[0].clientY;
+});
+window.addEventListener('touchend',()=>drag=false);
+
+// ── TRANSITIONS ───────────────────────────────────────────────
+function toFlat(){
+  busy=true;isGlobe=false;autoSpin=false;
+  document.getElementById('hint').style.opacity='0';
+  document.getElementById('back').classList.add('on');
+  canvas.style.cursor='grab';
+  if(hovered){hovered.sMesh.material.emissive.set(0,0,0);hovered.sMesh.position.set(0,0,0);hovered=null;}
+  panX=0;panY=0;flatGrp.position.set(0,0,0);flatGrp.visible=true;
+
+  const order=shuffle([...Array(cards.length).keys()]);
+  order.forEach((ci,rank)=>{
+    const c=cards[ci],delay=rank*.04;
+    gsap.to(c.sMesh.scale, {x:0,y:0,z:0,duration:.35,delay,ease:'power2.in'});
+    gsap.to(c.sMeshB.scale,{x:0,y:0,z:0,duration:.35,delay,ease:'power2.in'});
+    gsap.to(c.fMesh.scale, {x:1,y:1,z:1,duration:.55,delay:delay+.15,ease:'back.out(1.5)'});
+  });
+  setTimeout(()=>{busy=false;},(order.length*.04+.72)*1000);
+}
+
+function toGlobe(){
+  busy=true;
+  document.getElementById('back').classList.remove('on');
+  document.getElementById('hint').style.opacity='1';
+  canvas.style.cursor='grab';
+  const order=shuffle([...Array(cards.length).keys()]);
+  order.forEach((ci,rank)=>{
+    const c=cards[ci],delay=rank*.035;
+    gsap.to(c.fMesh.scale, {x:0,y:0,z:0,duration:.3,delay,ease:'power2.in'});
+    gsap.to(c.sMesh.scale, {x:1,y:1,z:1,duration:.55,delay:delay+.1,ease:'back.out(1.5)'});
+    gsap.to(c.sMeshB.scale,{x:1,y:1,z:1,duration:.55,delay:delay+.1,ease:'back.out(1.5)'});
+  });
+  setTimeout(()=>{flatGrp.visible=false;isGlobe=true;autoSpin=true;busy=false;},(order.length*.035+.67)*1000);
+}
+
+document.getElementById('back').addEventListener('click',toGlobe);
+window.addEventListener('resize',()=>{W=window.innerWidth;H=window.innerHeight;renderer.setSize(W,H);camera.aspect=W/H;camera.updateProjectionMatrix();});
+
+// ── RENDER ────────────────────────────────────────────────────
+function animate(){
+  requestAnimationFrame(animate);
+  if(isGlobe&&!busy){
+    if(!drag){vx*=.92;vy*=.92;rotX+=vx;rotY+=vy;rotX=Math.max(-Math.PI/2,Math.min(Math.PI/2,rotX));if(autoSpin)rotY+=.0025;}
+    qX.setFromAxisAngle(AX,rotX);qY.setFromAxisAngle(AY,rotY);q.multiplyQuaternions(qY,qX);
+    globeGrp.quaternion.copy(q);
+    checkHover();
+  }
+  renderer.render(scene,camera);
+}
+animate();
+
+})();
+</script>
+</body>
+</html>
