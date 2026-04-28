@@ -48,7 +48,7 @@ Live on Vercel → deploy your own with the button below or open `index.html` di
 
 ```bash
 # Clone
-git clone https://github.com/YOUR_USERNAME/3d-globe-cards.git
+git clone https://github.com/indrajithc/3d-globe-cards.git
 cd 3d-globe-cards
 
 # Open in browser (no build step needed)
